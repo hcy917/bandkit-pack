@@ -1,0 +1,26 @@
+schema = 1
+
+[module]
+id = "bandkit_pack"
+version = "0.3.5"
+version_code = 11
+kind = "target"
+language = "c"
+lifecycle = "resident-after-activation"
+canopus_abi = "2"
+description = "BandKit 卡包：卡面资源重定向主机（不含卡图），接管卡包图片读取并重定向到当前资源包，不写系统分区、不需要表盘"
+
+[build]
+sources = ["src/bandhost.c", "src/mem_compat.c", "src/icon_bin.c"]
+include_dirs = ["src/compat", "src"]
+defines = ["NDEBUG=1"]
+
+[targets]
+include = [
+  "xiaomi-band-10-3.1.28",
+  "xiaomi-band-10-3.1.33",
+  "xiaomi-band-11-4.100.139",
+  "xiaomi-band-11-4.100.155",
+  "xiaomi-band-11-4.100.179",
+  "xiaomi-band-11-4.100.230",
+]
