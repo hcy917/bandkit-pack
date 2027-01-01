@@ -55,3 +55,26 @@ canopus package verify host/dist/bandkit_pack-0.3.5.canopus
 ## 说明
 
 模块本身**不含卡面图片**。卡面以独立资源包（`.bpack`）形式存在，由配套 AstroBox 插件「BandKit 助手」通过 CanopusConnect 协议写入手环，因此本模块的包体很小，且换卡面不需要重新审计模块。
+
+## REDMI Watch 6 3.100.043 独立构建
+
+沿用以上工具链，使用包含 P65 revision 3 的 Canopus SDK。单独的 manifest 只绑定 AP SHA-256 `a19b601477569765103eaf468b937bd8026b4d68ffa5c896bde222a79e475858` 对应的目标。POSIX 驱动布局参照 [Corona P65 静态证据](https://github.com/AstralSightStudios/Canopus-Module-Corona/blob/5a933a701dd0dea8a66c5ad4efe0a21204bfc5c8/targets/redmi-watch-6-3.100.043/core-evidence.json)，只匹配 `/` 驱动传入的相对只读卡图路径。原 6 目标仍使用 `host/build.sh`。
+
+```sh
+out=downloads/bandkit_pack-0.3.6-RW6-3.100.043.canopus
+canopus package --build --manifest host/Canopus.rw6.toml --output "$out"
+canopus package verify "$out"
+clang -std=c11 -DCANOPUS_HOST=1 -I"$CANOPUS_ROOT/sdk/c" -fsanitize=address,undefined host/tests/redirect.c host/src/icon_bin.c -o host/build/test-redirect
+host/build/test-redirect
+```
+
+## Android 与资源包
+
+JDK 17、Android SDK Platform 35+、Build Tools 36.0.0。设置 `ANDROID_HOME`，可用 `PLATFORM=android-37.1`、`BUILD_TOOLS=36.0.0` 指定本地版本。脚本生成本地测试签名，仅用于侧载，密钥不提交。
+
+```sh
+sh android/build.sh  # android/build/CardStudio-1.0.apk
+python3 host/tests/check_rw6.py
+```
+
+可选：设置 `CANOPUS_RW6_043_OTA` 为本地完整 OTA，核对哈希、17 个文件名和 LVGL 尺寸。设置 `SAMPLE_OUT` 导出单张门卡 01 测试图包。格式对应 BandKit 助手 `b5e3461`：`BPPK1\n` + 4 字节小端 JSON 字节数 + UTF-8 JSON（id/name/version/files，每项 n 为文件名、s 为字节数）+ 各文件顺序拼接。输出为 368×226 LVGL v9 I8，透明圆角，抖动量化为 252 色。

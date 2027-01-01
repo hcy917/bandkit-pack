@@ -2,3 +2,6 @@ host/build/
 host/dist/
 .build_*.toml
 *.o
+
+android/build/
+*.jks

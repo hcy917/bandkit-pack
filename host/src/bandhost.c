@@ -16,12 +16,24 @@
 #include <stdint.h>
 
 #define MOD_ID    "bandkit_pack"
+#ifdef BP_P65_043
+#define MOD_VER   "0.3.6"
+#else
 #define MOD_VER   "0.3.0"
+#endif
 #define PACK_ROOT "/data/bandkit_pack/themes/"
 #define ACTIVE_F  "/data/bandkit_pack/themes/active"
 
 /* ---- 目标固件身份（与 Canopus/Corona 同源，逐固件独立、不可平移） ---- */
-#if defined(BP_T1028)
+#if defined(BP_P65_043)
+/* Exact P65 3.100.043 LVGL v9 POSIX profile (Corona core-evidence). */
+#define GL_DRIVER       0x3c4501d0u
+#define GL_CACHE        0x3c4501d4u
+#define GL_CACHE_EXPECT 0u
+#define GL_SLOT         0x3c4501dcu
+#define GL_OPEN         0x0c7357d5u
+#define TARGET_TAG      "RW6 / 3.100.043"
+#elif defined(BP_T1028)
 #define GL_DRIVER       0x200a2594u
 #define GL_CACHE        0x200a2598u
 #define GL_CACHE_EXPECT 0u
@@ -67,8 +79,13 @@ struct card_ent {
     uint16_t w, h;      /* 固件布局依赖的画布尺寸，必须与原厂一致 */
 };
 
-/* 固件 /resource/app/nfccard/ 下 20 张卡面 */
+/* /resource/app/nfccard/：各固件独立的卡图白名单。 */
 static const struct card_ent CARDS[] = {
+#ifdef BP_P65_043
+#define CARD(file, label) {file, 368, 226},
+#include "cards_p65_043.inc"
+#undef CARD
+#else
     {"access_card_01.bin", 196, 120},
     {"access_card_02.bin", 196, 120},
     {"access_card_03.bin", 368, 226},
@@ -89,6 +106,7 @@ static const struct card_ent CARDS[] = {
     {"car_card_xiao.bin", 196, 120},
     {"car_card_yangwang.bin", 196, 120},
     {"car_card_yu7.bin", 196, 120},
+#endif
 };
 #define NCARD (sizeof(CARDS) / sizeof(CARDS[0]))
 
@@ -214,11 +232,25 @@ static void second_line(char *dst, uint32_t cap, const char *src, uint32_t len)
 static int bp_open(void *drv, const char *path, int mode)
 {
     bp_open_fn orig = (bp_open_fn)s_orig;
+#ifndef BP_P65_043
     const char *base;
     const char *p;
+#endif
     uint32_t i;
     if (!orig) return -1;
 
+#ifdef BP_P65_043
+    /* The '/' driver receives a relative path and prepends the slash itself. */
+    if (path && mode == 2 && s_armed && drv == s_driver) {
+        for (i = 0; i < NCARD; ++i) {
+            if ((s_ready_mask & (1u << i)) && seq(path, s_src[i] + 1)) {
+                int r = orig(drv, s_dst[i] + 1, mode);
+                if (r != 0 && r != -1) { s_hits++; return r; }
+                break;
+            }
+        }
+    }
+#else
     /* 只按文件名匹配：固件可能传 "/resource/app/nfccard/x.bin"，也可能传相对路径或别的目录，
      * 卡图名是唯一的，认名字最稳。 */
     if (path != 0 && path[0] != '\0') {
@@ -236,6 +268,7 @@ static int bp_open(void *drv, const char *path, int mode)
             }
         }
     }
+#endif
     return orig(drv, path, mode);
 }
 
@@ -258,7 +291,7 @@ static int img_ok(const struct canopus_context_v1 *ctx, const char *path, uint16
     return ok;
 }
 
-/* 读 active → 组路径 → 校验 20 张。返回就绪张数。 */
+/* 读 active → 组路径 → 校验目标卡图。返回就绪张数。 */
 static uint32_t load_pack(const struct canopus_context_v1 *ctx)
 {
     static const char prefix[] = "/resource/app/nfccard/";
@@ -461,6 +494,13 @@ static void scan_packs(const struct canopus_context_v1 *ctx)
 
 /* --------------------------- 资源包导入（蓝牙） --------------------------- */
 
+static int pack_id_ok(const char *id)
+{
+    if (!id || !*id || slen(id) >= sizeof(s_imp_id) || seq(id, ".") || seq(id, "..")) return 0;
+    for (; *id; ++id) if (*id == '/' || *id == '\\' || (uint8_t)*id < 32u) return 0;
+    return 1;
+}
+
 static int is_name_ok(const char *n)
 {
     uint32_t i;
@@ -573,6 +613,7 @@ static void imp_line(const struct canopus_context_v1 *ctx, char *line)
         char dir[112];
         imp_abort(ctx);
         if (!is_name_ok(CARDS[0].name)) { imp_reply(ctx, "P:ERR|nofs"); return; }
+        if (!pack_id_ok(f[1])) { imp_reply(ctx, "P:ERR|name"); return; }
         sset(s_imp_id, sizeof(s_imp_id), f[1]);
         s_imp_expect = atou(f[2]);
         if (s_imp_id[0] == '\0' || s_imp_expect == 0u || s_imp_expect > NCARD) {
@@ -595,7 +636,9 @@ static void imp_line(const struct canopus_context_v1 *ctx, char *line)
         return;
     }
 
-    if (!s_imp_active) { imp_reply(ctx, "P:ERR|state"); return; }
+    if (!s_imp_active && !seq(f[0], "DEL") && !seq(f[0], "QUERY")) {
+        imp_reply(ctx, "P:ERR|state"); return;
+    }
 
     if (n >= 3u && seq(f[0], "F")) {
         if (!is_name_ok(f[1])) { imp_reply(ctx, "P:ERR|name"); return; }
@@ -650,6 +693,12 @@ static void imp_line(const struct canopus_context_v1 *ctx, char *line)
         s_imp_fd = -1;
         ok = (s_imp_got == s_imp_want);
         if (!ok) { imp_reply(ctx, "P:ERR|len"); return; }
+#ifdef BP_P65_043
+        if (!img_ok(ctx, s_imp_path, 368, 226)) {
+            if (ctx->fs->remove) (void)ctx->fs->remove(ctx, s_imp_path);
+            imp_reply(ctx, "P:ERR|size"); return;
+        }
+#endif
         if (ctx->fs->remove) (void)ctx->fs->remove(ctx, s_imp_final);
         if (!ctx->fs->rename || ctx->fs->rename(ctx, s_imp_path, s_imp_final) != 0) {
             imp_reply(ctx, "P:ERR|rename");
@@ -692,6 +741,7 @@ static void imp_line(const struct canopus_context_v1 *ctx, char *line)
         int del_n;
         const char *id = (n >= 2u && f[1][0] != '\0') ? f[1] : s_pack_id;
         if (id[0] == '\0') { imp_reply(ctx, "P:NONE"); return; }
+        if (!pack_id_ok(id)) { imp_reply(ctx, "P:ERR|name"); return; }
         del_n = pack_del(ctx, id);
         if (ctx->fs->remove) (void)ctx->fs->remove(ctx, ACTIVE_F);
         s_ready_mask = 0u;
@@ -716,7 +766,9 @@ static void on_connect(const struct canopus_context_v1 *ctx, uint32_t kind,
     static char line[512];
     (void)user_data;
     if (kind != CANOPUS_CONNECT_TEXT || !data || len == 0u || len >= sizeof(line)) return;
-    sset(line, (uint32_t)sizeof(line), (const char *)data);
+    /* Connect provides a byte span, not necessarily a terminated C string. */
+    for (uint32_t i = 0; i < len; ++i) line[i] = ((const char *)data)[i];
+    line[len] = 0;
     imp_line(ctx, line);
 }
 

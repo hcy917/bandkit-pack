@@ -1,0 +1,20 @@
+schema = 1
+
+[module]
+id = "bandkit_pack"
+version = "0.3.6"
+version_code = 12
+kind = "target"
+language = "c"
+lifecycle = "resident-after-activation"
+canopus_abi = "2"
+description = "BandKit 卡包：卡面资源重定向主机（不含卡图），接管卡包图片读取并重定向到当前资源包，不写系统分区、不需要表盘"
+
+[build]
+sources = ["src/bandhost.c", "src/mem_compat.c", "src/icon_bin.c"]
+include_dirs = ["src/compat", "src"]
+defines = ["NDEBUG=1", "BP_P65_043=1"]
+allowed_constants = ["0x3c4501d0", "0x3c4501d4", "0x3c4501dc", "0x0c7357d5"]
+
+[targets]
+include = ["redmi-watch-6-3.100.043"]
